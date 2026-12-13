@@ -3,6 +3,6 @@ import App from './App';
 
 test('renders dashboard title', () => {
   render(<App />);
-  const titleElement = screen.getByText(/Astra's Tara Dashboard/i);
+  const titleElement = screen.getByText(/TARA MARK II/i);
   expect(titleElement).toBeInTheDocument();
 });
