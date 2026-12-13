@@ -98,15 +98,81 @@ const CameraPanel = ({ title, image, isEnabled, fps = 0, showBadge = false, grid
   );
 };
 
+const { cameras, zedCameras } = cameraConfig;
+
+// Connect a regular WebSocket stream
+const connectStream = (streamUrl, setImageFn, setFpsFn) => {
+  const ws = new WebSocket(streamUrl);
+  let frameCount = 0;
+  let lastTime = Date.now();
+
+  ws.onopen = () => console.log('WS connected:', streamUrl);
+
+  ws.onmessage = (event) => {
+    frameCount++;
+    const now = Date.now();
+    if (now - lastTime >= 1000) {
+      setFpsFn(frameCount);
+      frameCount = 0;
+      lastTime = now;
+    }
+    setImageFn(event.data);
+  };
+
+  ws.onerror  = (err) => console.error('WS error:', err);
+  ws.onclose  = ()    => { console.log('WS closed:', streamUrl); setFpsFn(0); };
+
+  return ws;
+};
+
+// Connect ZED stream and split left/right
+const connectZedStream = (streamUrl, canvasLeftRef, canvasRightRef, setLeftImage, setRightImage, setFps) => {
+  const ws = new WebSocket(streamUrl);
+  let frameCount = 0;
+  let lastTime = Date.now();
+
+  ws.onopen = () => console.log('ZED WS connected:', streamUrl);
+
+  ws.onmessage = (event) => {
+    frameCount++;
+    const now = Date.now();
+    if (now - lastTime >= 1000) {
+      setFps(frameCount);
+      frameCount = 0;
+      lastTime = now;
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      const halfW = img.width / 2;
+      const h     = img.height;
+
+      const canvasLeft = canvasLeftRef.current;
+      if (canvasLeft) {
+        canvasLeft.width  = halfW;
+        canvasLeft.height = h;
+        canvasLeft.getContext('2d').drawImage(img, 0, 0, halfW, h, 0, 0, halfW, h);
+        setLeftImage(canvasLeft.toDataURL('image/jpeg').split(',')[1]);
+      }
+
+      const canvasRight = canvasRightRef.current;
+      if (canvasRight) {
+        canvasRight.width  = halfW;
+        canvasRight.height = h;
+        canvasRight.getContext('2d').drawImage(img, halfW, 0, halfW, h, 0, 0, halfW, h);
+        setRightImage(canvasRight.toDataURL('image/jpeg').split(',')[1]);
+      }
+    };
+    img.src = `data:image/jpeg;base64,${event.data}`;
+  };
+
+  ws.onerror = (err) => console.error('ZED WS error:', err);
+  ws.onclose = ()    => { console.log('ZED WS closed'); setFps(0); };
+
+  return ws;
+};
+
 const CameraFeeds = () => {
-  const { cameras, zedCameras } = cameraConfig;
-
-  // Stream state
-  const [frontViewStream, setFrontViewStream]   = useState(null);
-  const [armCameraStream, setArmCameraStream]   = useState(null);
-  const [armVideoStream,  setArmVideoStream]    = useState(null);
-  const [zedStream,       setZedStream]         = useState(null);
-
   // Image state
   const [frontViewImage,  setFrontViewImage]    = useState(null);
   const [armCameraImage,  setArmCameraImage]    = useState(null);
@@ -130,129 +196,60 @@ const CameraFeeds = () => {
   const [armVideoFps,  setArmVideoFps]  = useState(0);
   const [zedFps,       setZedFps]       = useState(0);
 
-  // Connect a regular WebSocket stream
-  const connectStream = (streamUrl, setImageFn, setFpsFn) => {
-    const ws = new WebSocket(streamUrl);
-    let frameCount = 0;
-    let lastTime = Date.now();
-
-    ws.onopen = () => console.log('WS connected:', streamUrl);
-
-    ws.onmessage = (event) => {
-      frameCount++;
-      const now = Date.now();
-      if (now - lastTime >= 1000) {
-        setFpsFn(frameCount);
-        frameCount = 0;
-        lastTime = now;
-      }
-      setImageFn(event.data);
-    };
-
-    ws.onerror  = (err) => console.error('WS error:', err);
-    ws.onclose  = ()    => { console.log('WS closed:', streamUrl); setFpsFn(0); };
-
-    return ws;
-  };
-
-  // Connect ZED stream and split left/right
-  const connectZedStream = (streamUrl) => {
-    const ws = new WebSocket(streamUrl);
-    let frameCount = 0;
-    let lastTime = Date.now();
-
-    ws.onopen = () => console.log('ZED WS connected:', streamUrl);
-
-    ws.onmessage = (event) => {
-      frameCount++;
-      const now = Date.now();
-      if (now - lastTime >= 1000) {
-        setZedFps(frameCount);
-        frameCount = 0;
-        lastTime = now;
-      }
-
-      const img = new Image();
-      img.onload = () => {
-        const halfW = img.width / 2;
-        const h     = img.height;
-
-        const canvasLeft = canvasLeftRef.current;
-        if (canvasLeft) {
-          canvasLeft.width  = halfW;
-          canvasLeft.height = h;
-          canvasLeft.getContext('2d').drawImage(img, 0, 0, halfW, h, 0, 0, halfW, h);
-          setZedLeftImage(canvasLeft.toDataURL('image/jpeg').split(',')[1]);
-        }
-
-        const canvasRight = canvasRightRef.current;
-        if (canvasRight) {
-          canvasRight.width  = halfW;
-          canvasRight.height = h;
-          canvasRight.getContext('2d').drawImage(img, halfW, 0, halfW, h, 0, 0, halfW, h);
-          setZedRightImage(canvasRight.toDataURL('image/jpeg').split(',')[1]);
-        }
-      };
-      img.src = `data:image/jpeg;base64,${event.data}`;
-    };
-
-    ws.onerror = (err) => console.error('ZED WS error:', err);
-    ws.onclose = ()    => { console.log('ZED WS closed'); setZedFps(0); };
-
-    return ws;
-  };
+  // Each effect depends only on its enable flag. Socket handles are closed by
+  // the effect cleanup, so no socket state is needed and no effect re-runs
+  // because of its own state updates.
 
   // Front View
   useEffect(() => {
-    if (frontViewEnabled) {
-      const ws = connectStream(cameras.frontView.wsUrl, setFrontViewImage, setFrontViewFps);
-      setFrontViewStream(ws);
-      return () => ws.close();
-    } else {
-      if (frontViewStream) { frontViewStream.close(); setFrontViewStream(null); }
+    if (!frontViewEnabled) {
       setFrontViewImage(null);
       setFrontViewFps(0);
+      return undefined;
     }
+    const ws = connectStream(cameras.frontView.wsUrl, setFrontViewImage, setFrontViewFps);
+    return () => ws.close();
   }, [frontViewEnabled]);
 
   // Arm Camera
   useEffect(() => {
-    if (armCameraEnabled) {
-      const ws = connectStream(cameras.armCamera.wsUrl, setArmCameraImage, setArmCameraFps);
-      setArmCameraStream(ws);
-      return () => ws.close();
-    } else {
-      if (armCameraStream) { armCameraStream.close(); setArmCameraStream(null); }
+    if (!armCameraEnabled) {
       setArmCameraImage(null);
       setArmCameraFps(0);
+      return undefined;
     }
+    const ws = connectStream(cameras.armCamera.wsUrl, setArmCameraImage, setArmCameraFps);
+    return () => ws.close();
   }, [armCameraEnabled]);
 
   // Arm Video
   useEffect(() => {
-    if (armVideoEnabled) {
-      const ws = connectStream(cameras.armVideo.wsUrl, setArmVideoImage, setArmVideoFps);
-      setArmVideoStream(ws);
-      return () => ws.close();
-    } else {
-      if (armVideoStream) { armVideoStream.close(); setArmVideoStream(null); }
+    if (!armVideoEnabled) {
       setArmVideoImage(null);
       setArmVideoFps(0);
+      return undefined;
     }
+    const ws = connectStream(cameras.armVideo.wsUrl, setArmVideoImage, setArmVideoFps);
+    return () => ws.close();
   }, [armVideoEnabled]);
 
   // ZED
   useEffect(() => {
-    if (zedEnabled) {
-      const ws = connectZedStream(zedCameras.zedDepth.wsUrl);
-      setZedStream(ws);
-      return () => ws.close();
-    } else {
-      if (zedStream) { zedStream.close(); setZedStream(null); }
+    if (!zedEnabled) {
       setZedLeftImage(null);
       setZedRightImage(null);
       setZedFps(0);
+      return undefined;
     }
+    const ws = connectZedStream(
+      zedCameras.zedDepth.wsUrl,
+      canvasLeftRef,
+      canvasRightRef,
+      setZedLeftImage,
+      setZedRightImage,
+      setZedFps,
+    );
+    return () => ws.close();
   }, [zedEnabled]);
 
   return (
