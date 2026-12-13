@@ -118,11 +118,11 @@ const CameraFeeds = () => {
   const canvasLeftRef  = useRef(null);
   const canvasRightRef = useRef(null);
 
-  // Enable toggles
-  const [frontViewEnabled, setFrontViewEnabled] = useState(true);
-  const [armCameraEnabled, setArmCameraEnabled] = useState(true);
-  const [armVideoEnabled,  setArmVideoEnabled]  = useState(true);
-  const [zedEnabled,       setZedEnabled]       = useState(true);
+  // Enable toggles (no UI currently changes these, so only the values are read)
+  const [frontViewEnabled] = useState(true);
+  const [armCameraEnabled] = useState(true);
+  const [armVideoEnabled]  = useState(true);
+  const [zedEnabled]       = useState(true);
 
   // FPS state
   const [frontViewFps, setFrontViewFps] = useState(0);
